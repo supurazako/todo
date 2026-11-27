@@ -1,4 +1,15 @@
 # Tasks
+ 
+## Due dates
+
+Web TODO rows optionally carry `due_on` as an ISO date (`YYYY-MM-DD`, no time).
+Owner-only create and edit set or clear it; anonymous viewers read it.
+Open lists sort by due date first (undated last), then ID. Overdue open items
+show an overdue marker in the UI. Completing a task keeps its due date.
+The website adds the column automatically on startup and leaves existing rows
+intact; a pre-change private backup is at `~/.config/chronos-todo/pre-due.db`.
+Discord-side `todo_manage` supports the same field via bot proposal
+`72d5f942eb184849bfed477b768b393f` (pending owner approval; not yet applied).
 
 ## Reading log
 

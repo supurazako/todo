@@ -47,6 +47,10 @@ def create_app(config=None):
         raise ValueError('Existing TODO database is required')
     with db() as con:
         con.execute('SELECT todo_id, task, status, created_at, completed_at FROM todo_items LIMIT 0')
+        columns = {row[1] for row in con.execute('PRAGMA table_info(todo_items)').fetchall()}
+        if 'due_on' not in columns:
+            con.execute('ALTER TABLE todo_items ADD COLUMN due_on TEXT')
+        con.execute('CREATE INDEX IF NOT EXISTS todo_items_by_due ON todo_items(due_on, todo_id)')
         con.execute('''CREATE TABLE IF NOT EXISTS finance_entries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             kind TEXT NOT NULL CHECK(kind IN ('income','expense')),
@@ -108,6 +112,17 @@ def create_app(config=None):
             abort(400)
         return value.strip()
 
+    def due_date(value):
+        if value is None or value == '':
+            return None
+        if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+            abort(400)
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            abort(400)
+        return value
+
     @app.get('/')
     def index():
         return app.send_static_file('index.html')
@@ -142,16 +157,19 @@ def create_app(config=None):
     @auth()
     def listing():
         with db() as con:
-            rows = con.execute("SELECT todo_id AS id, task, status, created_at, completed_at FROM todo_items ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, todo_id").fetchall()
+            rows = con.execute("SELECT todo_id AS id, task, status, created_at, completed_at, due_on FROM todo_items ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, CASE WHEN due_on IS NULL THEN 1 ELSE 0 END, due_on, todo_id").fetchall()
         role = session.get('role') if session.get('generation') == generation else 'viewer'
         return jsonify(role=role or 'viewer', todos=[dict(r) for r in rows])
 
     @app.post('/api/todos')
     @auth(True)
     def add():
-        task = task_text(body().get('task'))
+        data = body()
+        if set(data) - {'task', 'due_on'}:
+            abort(400)
+        task, due = task_text(data.get('task')), due_date(data.get('due_on'))
         with db() as con:
-            cursor = con.execute('INSERT INTO todo_items(task) VALUES (?)', (task,))
+            cursor = con.execute('INSERT INTO todo_items(task, due_on) VALUES (?, ?)', (task, due))
             ident = cursor.lastrowid
         return jsonify(id=ident), 201
 
@@ -159,12 +177,15 @@ def create_app(config=None):
     @auth(True)
     def update(ident):
         data = body()
-        if not data or set(data) - {'task', 'status'}:
+        if not data or set(data) - {'task', 'status', 'due_on'}:
             abort(400)
         values, fields = [], []
         if 'task' in data:
             fields.append('task = ?')
             values.append(task_text(data['task']))
+        if 'due_on' in data:
+            fields.append('due_on = ?')
+            values.append(due_date(data['due_on']))
         if 'status' in data:
             if data['status'] not in ('open', 'completed'):
                 abort(400)

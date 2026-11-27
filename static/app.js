@@ -39,15 +39,24 @@ function render() {
   const items = data.filter(x => x.status === filter); $('empty').hidden = items.length !== 0;
   for (const item of items) {
     const li = document.createElement('li'); if(item.status === 'completed') li.className = 'completed';
+    const content = document.createElement('div'); content.className='taskmain';
     const text = document.createElement('span'); text.className='tasktext'; text.textContent=item.task;
+    content.append(text);
+    if (item.due_on) {
+      const due = document.createElement('small'); due.className='duedate';
+      const today = localDate(), overdue = item.status === 'open' && item.due_on < today;
+      due.textContent = `${overdue ? '期限切れ · ' : ''}${item.due_on}`;
+      if (overdue) due.classList.add('overdue');
+      content.append(due);
+    }
     if(owner) {
       const check = document.createElement('input'); check.type='checkbox'; check.checked=item.status === 'completed'; check.setAttribute('aria-label',`${item.task}：完了状態`);
       check.onchange = async () => { check.disabled=true; try {await api(`/api/todos/${item.id}`,'PATCH',{status:check.checked?'completed':'open'}); await loadTodos();} catch(e){check.checked=!check.checked;report(e);} finally{check.disabled=false;} }; li.append(check);
     }
-    li.append(text);
+    li.append(content);
     if(owner) {
       const actions=document.createElement('div'); actions.className='actions';
-      actions.append(button('編集',()=>{editTaskId=item.id; $('editTask').value=item.task; $('taskError').textContent=''; $('taskDialog').showModal();}),button('削除',async()=>{if(confirm('このTODOを削除しますか？')){await api(`/api/todos/${item.id}`,'DELETE',{}); await loadTodos();}},'danger')); li.append(actions);
+      actions.append(button('編集',()=>{editTaskId=item.id; $('editTask').value=item.task; $('editDue').value=item.due_on??''; $('taskError').textContent=''; $('taskDialog').showModal();}),button('削除',async()=>{if(confirm('このTODOを削除しますか？')){await api(`/api/todos/${item.id}`,'DELETE',{}); await loadTodos();}},'danger')); li.append(actions);
     }
     $('list').append(li);
   }
@@ -91,8 +100,8 @@ function openEntry(item=null) {
   $('kind').value=item?.kind??'expense'; $('occurred').value=item?.occurred_on??localDate(); $('entryTitle').value=item?.title??''; $('amount').value=item?.amount??''; $('entryError').textContent=''; $('entryDialog').showModal();
 }
 $('loginForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{await api('/api/login','POST',{key:$('key').value});$('key').value='';$('message').textContent='';await loadTodos();await route();}catch(e){report(e);}finally{submit.disabled=false;}};
-$('addForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{await api('/api/todos','POST',{task:$('task').value});$('task').value='';$('message').textContent='';await loadTodos();}catch(e){report(e);}finally{submit.disabled=false;}};
-$('taskEditForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{await api(`/api/todos/${editTaskId}`,'PATCH',{task:$('editTask').value});$('taskDialog').close();await loadTodos();}catch(e){$('taskError').textContent=e.message;}finally{submit.disabled=false;}};
+$('addForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{await api('/api/todos','POST',{task:$('task').value,due_on:$('due').value||null});$('task').value='';$('due').value='';$('message').textContent='';await loadTodos();}catch(e){report(e);}finally{submit.disabled=false;}};
+$('taskEditForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{await api(`/api/todos/${editTaskId}`,'PATCH',{task:$('editTask').value,due_on:$('editDue').value||null});$('taskDialog').close();await loadTodos();}catch(e){$('taskError').textContent=e.message;}finally{submit.disabled=false;}};
 $('entryForm').onsubmit=async event=>{event.preventDefault();$('saveEntry').disabled=true;try{const payload={kind:$('kind').value,title:$('entryTitle').value,amount:Number($('amount').value),occurred_on:$('occurred').value};await api(editId===null?'/api/finance':`/api/finance/${editId}`,editId===null?'POST':'PUT',payload);$('month').value=payload.occurred_on.slice(0,7);$('entryDialog').close();await loadFinance();}catch(e){$('entryError').textContent=e.message;}finally{$('saveEntry').disabled=false;}};
 $('logout').onclick=async()=>{try{await api('/api/logout','POST',{});signedOut();closeMenu();await loadTodos();await route();}catch(e){report(e);}};
 $('ownerLogin').onclick=()=>{closeMenu();$('login').hidden=false;$('workspace').hidden=true;$('booksView').hidden=true;$('key').focus();};
