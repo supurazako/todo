@@ -3,6 +3,7 @@ let data = [], entries = [], owner = false, filter = 'open', loggedIn = false, e
 const money = value => new Intl.NumberFormat('ja-JP', {style: 'currency', currency: 'JPY'}).format(value);
 function localDate() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 $('month').value = localDate().slice(0,7);
+$('dailyDate').value = localDate();
 function signedOut() {
   loggedIn = false; data = []; entries = []; owner = false;
   $('login').hidden = false; $('workspace').hidden = true; $('logout').hidden = true; $('financeNav').hidden = true; $('role').textContent = '未接続';
@@ -26,11 +27,12 @@ function button(label, action, className='') {
 function closeMenu() { $('sidebar').classList.remove('open'); $('menu').setAttribute('aria-expanded','false'); }
 async function route() {
   closeMenu(); if (!loggedIn) return;
-  const finance = location.hash === '#finance', books = location.hash === '#books';
-  $('todoView').hidden = finance || books; $('financeView').hidden = !finance; $('booksView').hidden = !books;
-  for (const [id, active] of [['todoNav',!finance&&!books],['financeNav',finance],['booksNav',books]]) $(id).setAttribute('aria-current',active?'page':'false');
+  const finance = location.hash === '#finance', books = location.hash === '#books', daily = location.hash === '#daily';
+  $('todoView').hidden = finance || books || daily; $('financeView').hidden = !finance; $('booksView').hidden = !books; $('dailyView').hidden = !daily;
+  for (const [id, active] of [['todoNav',!finance&&!books&&!daily],['dailyNav',daily],['financeNav',finance],['booksNav',books]]) $(id).setAttribute('aria-current',active?'page':'false');
   if (finance) await loadFinance();
   if (books) await loadBooks();
+  if (daily) await loadDaily();
 }
 function render() {
   $('list').replaceChildren();
@@ -116,3 +118,36 @@ $('menu').onclick=()=>{const open=$('sidebar').classList.toggle('open');$('menu'
 document.addEventListener('keydown',event=>{if(event.key==='Escape')closeMenu();});
 window.addEventListener('hashchange',()=>route().catch(report));
 loadTodos().then(route).catch(error=>{if(loggedIn)report(error);});
+async function loadDaily() {
+  const day=$('dailyDate').value || localDate();
+  $('dailyList').replaceChildren(); $('dailyEmpty').hidden=true;
+  const result=await api(`/api/recurring?date=${encodeURIComponent(day)}`);
+  if (!loggedIn || $('dailyDate').value !== day) return;
+  $('dailyForm').hidden=!owner;
+  $('dailyCount').textContent=result.tasks.length?`${result.completed} / ${result.tasks.length}`:'';
+  $('dailyEmpty').hidden=result.tasks.length!==0;
+  for(const item of result.tasks) {
+    const li=document.createElement('li'); if(item.completed) li.className='completed';
+    const body=document.createElement('div'), text=document.createElement('span'), meta=document.createElement('small');
+    body.className='taskmain'; text.className='tasktext'; text.textContent=item.title;
+    meta.className='duedate';
+    meta.textContent=(item.interval_days===1?'毎日':item.interval_days===7?'毎週':`${item.interval_days}日ごと`)+` · 累計 ${item.completions} 回`;
+    body.append(text,meta);
+    if(owner) {
+      const check=document.createElement('input'); check.type='checkbox'; check.checked=item.completed;
+      check.setAttribute('aria-label',`${item.title}：${day} の完了状態`);
+      check.onchange=async()=>{check.disabled=true;try{await api(`/api/recurring/${item.id}/completion`,'POST',{date:day,completed:check.checked});await loadDaily();}catch(e){check.checked=!check.checked;report(e);}finally{check.disabled=false;}};
+      li.append(check);
+    }
+    li.append(body);
+    if(owner) {
+      const actions=document.createElement('div'); actions.className='actions';
+      actions.append(button('削除',async()=>{if(confirm('この繰り返しタスクを削除しますか？過去の完了記録も消えます。')){await api(`/api/recurring/${item.id}`,'DELETE',{});await loadDaily();}},'danger'));
+      li.append(actions);
+    }
+    $('dailyList').append(li);
+  }
+}
+$('dailyDate').onchange=()=>loadDaily().catch(report);
+$('dailyForm').onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{await api('/api/recurring','POST',{title:$('dailyTitle').value,interval_days:Number($('dailyInterval').value),start_on:$('dailyDate').value||localDate()});$('dailyTitle').value='';$('message').textContent='';await loadDaily();}catch(e){report(e);}finally{submit.disabled=false;}};
+$('ownerLogin').onclick=()=>{closeMenu();$('login').hidden=false;$('workspace').hidden=true;$('booksView').hidden=true;$('dailyView').hidden=true;$('key').focus();};

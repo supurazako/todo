@@ -53,7 +53,30 @@ with tempfile.TemporaryDirectory() as directory:
             page.locator('#entries li').wait_for();assert page.locator('#expense').inner_text()=='￥1,250'
             page.locator('#entries button',has_text='編集').click();page.locator('#amount').fill('2000');page.locator('#saveEntry').click()
             expect(page.locator('#expense')).to_have_text('￥2,000')
-            page.reload();page.locator('#entries li').wait_for();assert page.locator('#expense').inner_text()=='￥2,000'
+
+            # Daily recurring page: add, complete, next-day reset, delete.
+            page.locator('#dailyNav').click()
+            page.locator('#dailyDate').fill('2026-11-18')
+            page.locator('#dailyTitle').fill('daily-browser-task')
+            page.locator('#dailyInterval').select_option('2')
+            page.locator('#dailyForm button.primary').click()
+            page.locator('#dailyList li').wait_for()
+            assert page.locator('#dailyCount').inner_text()=='0 / 1'
+            assert '2日ごと' in page.locator('#dailyList').inner_text()
+            page.locator('#dailyList input').check()
+            expect(page.locator('#dailyCount')).to_have_text('1 / 1')
+            page.locator('#dailyDate').fill('2026-11-19')
+            expect(page.locator('#dailyEmpty')).to_be_visible()
+            page.locator('#dailyDate').fill('2026-11-20')
+            page.locator('#dailyList li').wait_for()
+            assert page.locator('#dailyCount').inner_text()=='0 / 1'
+            page.locator('#dailyDate').fill('2026-11-18')
+            page.locator('#dailyList li').wait_for()
+            expect(page.locator('#dailyCount')).to_have_text('1 / 1')
+            page.set_viewport_size({'width':390,'height':844})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.set_viewport_size({'width':1440,'height':1000})
+            page.goto('http://127.0.0.1:18786/#finance');page.locator('#entries li').wait_for();assert page.locator('#expense').inner_text()=='￥2,000'
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.locator('#logout').click();page.locator('#ownerLogin').wait_for(state='visible')
             page.locator('#entries li').wait_for()

@@ -68,6 +68,23 @@ def create_app(config=None):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )''')
         con.execute('CREATE INDEX IF NOT EXISTS reading_by_date ON reading_books(finished_on, id)')
+        # Recurring tasks: one interval model covers daily/weekly/every-N-days.
+        con.execute('''CREATE TABLE IF NOT EXISTS recurring_tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            interval_days INTEGER NOT NULL DEFAULT 1
+                CHECK(interval_days >= 1 AND interval_days <= 365),
+            start_on TEXT NOT NULL,
+            archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )''')
+        con.execute('''CREATE TABLE IF NOT EXISTS recurring_completions (
+            task_id INTEGER NOT NULL REFERENCES recurring_tasks(id) ON DELETE CASCADE,
+            occurred_on TEXT NOT NULL,
+            completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (task_id, occurred_on)
+        )''')
+        con.execute('CREATE INDEX IF NOT EXISTS recurring_active ON recurring_tasks(archived, id)')
 
     @app.before_request
     def guard():
@@ -275,6 +292,128 @@ def create_app(config=None):
         with db() as con:
             rows = con.execute('SELECT id, finished_on, title, author FROM reading_books ORDER BY finished_on DESC, id DESC').fetchall()
         return jsonify(books=[dict(row) for row in rows])
+
+    # ---- Recurring tasks (daily now; weekly / every-N-days by interval_days) ----
+
+    def parse_day(value) -> date:
+        if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+            abort(400)
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            abort(400)
+        raise ValueError('unreachable')
+
+    def interval_value(value):
+        if type(value) is not int or not 1 <= value <= 365:
+            abort(400)
+        return value
+
+    def is_due(start: date, interval: int, day: date):
+        delta = (day - start).days
+        return delta >= 0 and delta % interval == 0
+
+    @app.get('/api/recurring')
+    def recurring_list():
+        day = parse_day(request.args.get('date', date.today().isoformat()))
+        with db() as con:
+            rows = con.execute(
+                'SELECT id, title, interval_days, start_on FROM recurring_tasks '
+                'WHERE archived = 0 ORDER BY id').fetchall()
+            done = {r[0] for r in con.execute(
+                'SELECT task_id FROM recurring_completions WHERE occurred_on = ?',
+                (day.isoformat(),)).fetchall()}
+            streak_rows = con.execute(
+                'SELECT task_id, COUNT(*) FROM recurring_completions '
+                'GROUP BY task_id').fetchall()
+        totals = dict(streak_rows)
+        tasks = []
+        for row in rows:
+            start = date.fromisoformat(row[3])
+            if not is_due(start, row[2], day):
+                continue
+            tasks.append({
+                'id': row[0], 'title': row[1], 'interval_days': row[2],
+                'start_on': row[3], 'completed': row[0] in done,
+                'completions': totals.get(row[0], 0),
+            })
+        return jsonify(date=day.isoformat(), role=session.get('role') or 'viewer',
+                       tasks=tasks, completed=sum(1 for t in tasks if t['completed']))
+
+    @app.post('/api/recurring')
+    @auth(True)
+    def recurring_add():
+        data = body()
+        if set(data) - {'title', 'interval_days', 'start_on'}:
+            abort(400)
+        title = task_text(data.get('title'))
+        interval = interval_value(data.get('interval_days', 1))
+        start = parse_day(data['start_on']) if 'start_on' in data else date.today()
+        with db() as con:
+            cursor = con.execute(
+                'INSERT INTO recurring_tasks(title, interval_days, start_on) VALUES (?,?,?)',
+                (title, interval, start.isoformat()))
+            ident = cursor.lastrowid
+        return jsonify(id=ident), 201
+
+    @app.patch('/api/recurring/<int:ident>')
+    @auth(True)
+    def recurring_update(ident):
+        data = body()
+        if not data or set(data) - {'title', 'interval_days', 'start_on'}:
+            abort(400)
+        fields, values = [], []
+        if 'title' in data:
+            fields.append('title = ?')
+            values.append(task_text(data['title']))
+        if 'interval_days' in data:
+            fields.append('interval_days = ?')
+            values.append(interval_value(data['interval_days']))
+        if 'start_on' in data:
+            fields.append('start_on = ?')
+            values.append(parse_day(data['start_on']).isoformat())
+        with db() as con:
+            cur = con.execute(
+                'UPDATE recurring_tasks SET ' + ', '.join(fields) + ' WHERE id = ?',
+                [*values, ident])
+            if not cur.rowcount:
+                abort(404)
+        return jsonify(ok=True)
+
+    @app.delete('/api/recurring/<int:ident>')
+    @auth(True)
+    def recurring_delete(ident):
+        with db() as con:
+            con.execute('DELETE FROM recurring_completions WHERE task_id = ?', (ident,))
+            cur = con.execute('DELETE FROM recurring_tasks WHERE id = ?', (ident,))
+            if not cur.rowcount:
+                abort(404)
+        return jsonify(ok=True)
+
+    @app.post('/api/recurring/<int:ident>/completion')
+    @auth(True)
+    def recurring_completion(ident):
+        data = body()
+        if set(data) != {'date', 'completed'} or not isinstance(data['completed'], bool):
+            abort(400)
+        day = parse_day(data['date']).isoformat()
+        with db() as con:
+            row = con.execute(
+                'SELECT interval_days, start_on FROM recurring_tasks WHERE id = ?',
+                (ident,)).fetchone()
+            if row is None:
+                abort(404)
+            if not is_due(date.fromisoformat(row[1]), row[0], date.fromisoformat(day)):
+                abort(400)
+            if data['completed']:
+                con.execute(
+                    'INSERT OR IGNORE INTO recurring_completions(task_id, occurred_on) '
+                    'VALUES (?, ?)', (ident, day))
+            else:
+                con.execute(
+                    'DELETE FROM recurring_completions WHERE task_id = ? AND occurred_on = ?',
+                    (ident, day))
+        return jsonify(ok=True, completed=data['completed'])
 
     return app
 

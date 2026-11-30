@@ -1,4 +1,24 @@
 # Tasks
++
++## Recurring tasks (デイリー)
++
++Public page: `/#daily`, API: `GET /api/recurring?date=YYYY-MM-DD`.
++Owner-only writes: `POST /api/recurring`, `PATCH|DELETE /api/recurring/<id>`,
++`POST /api/recurring/<id>/completion` with `{date, completed}`.
++
++Model: `recurring_tasks(id, title, interval_days, start_on, archived)` plus
++`recurring_completions(task_id, occurred_on)` keyed per date, so a task resets
++each period and history is retained. Due rule is `(day - start_on) % interval_days == 0`
++with `day >= start_on`; `interval_days` 1 is daily, 7 is weekly, N is every N days.
++Adding a weekday selector or explicit schedule rule later can extend this without
++changing stored completions. `archived` exists for future soft-retirement; the UI
++currently deletes outright, removing history.
++
++Viewers (including anonymous) read the schedule and completion state; only the
++owner may create, edit, complete or delete. Deleting removes that task's history.
++The page defaults to today (server date) and allows choosing another date.
++All dates are plain ISO dates in Asia/Tokyo calendar terms; no times or timezones
++are stored per task.
  
 ## Due dates
 
